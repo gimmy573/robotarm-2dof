@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Braccio Robotico 2 DOF + Asse Z — Arduino &amp; Vercel [v3.0]</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- SheetJS per import/export Excel (.xlsx) -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
+  <script src="stroke-font.js" defer></script>
+  <script src="arduino-gen.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="title-row">
+          <h1>Simulatore Cinematica — Braccio Planare 2 DOF + Penna (3° Asse)</h1>
+          <span class="version-pill">v3.0 · Vercel &amp; Arduino</span>
+        </div>
+        <p class="subtitle">
+          Cinematica diretta/inversa (<code>/api/calcola</code>), linee dritte cartesiane, mano libera, testo vettoriale, calibrazione EEPROM e controllo USB.
+        </p>
+      </div>
+      <div class="header-actions">
+        <span id="serialStatusBadge" class="status-dot status-disconnected">Arduino: Disconnesso</span>
+        <button id="btnHeaderConnect" class="btn btn-outline-primary btn-sm" type="button">
+          Connetti USB
+        </button>
+        <button id="btnEmergencyStop" class="btn btn-estop btn-sm" type="button" title="Ferma subito movimento e alza la penna (tasto ESC)">
+          STOP Emergenza
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="main-grid">
+      <!-- COLONNA SINISTRA -->
+      <div class="col-left">
+        <!-- MODALITÀ E PARAMETRI -->
+        <section class="card">
+          <div class="card-header">
+            <h2>Modalità e Parametri</h2>
+            <button id="btnHome" class="btn btn-sm btn-ghost" type="button" title="Riporta il braccio in posizione di riposo">
+              Home (0°, 0°)
+            </button>
+          </div>
+
+          <div class="segmented" role="tablist" aria-label="Modalità cinematica">
+            <button id="tabDiretta" class="seg-btn active" type="button" role="tab" aria-selected="true">
+              Cinematica Diretta
+            </button>
+            <button id="tabInversa" class="seg-btn" type="button" role="tab" aria-selected="false">
+              Cinematica Inversa
+            </button>
+          </div>
+
+          <div class="section-block">
+            <div class="section-label">Lunghezze dei bracci (cm)</div>
+            <div class="two-col-inputs">
+              <label class="field">
+                <span>Lunghezza L<sub>1</sub> (cm)</span>
+                <input id="inputL1" type="number" min="1" max="300" step="0.5" value="20" />
+              </label>
+              <label class="field">
+                <span>Lunghezza L<sub>2</sub> (cm)</span>
+                <input id="inputL2" type="number" min="1" max="300" step="0.5" value="15" />
+              </label>
+            </div>
+          </div>
+
+          <!-- INGRESSI CINEMATICA DIRETTA -->
+          <div id="panelDiretta" class="section-block">
+            <div class="section-label">Ingressi — Angoli di giunto</div>
+
+            <div class="slider-field">
+              <div class="slider-top">
+                <label for="inputTheta1">&theta;<sub>1</sub> rispetto a +x (°)</label>
+                <input id="inputTheta1" class="num-mini" type="number" min="-180" max="180" step="0.5" value="35" />
+              </div>
+              <input id="sliderTheta1" type="range" min="-180" max="180" step="1" value="35" />
+            </div>
+
+            <div class="slider-field">
+              <div class="slider-top">
+                <label for="inputTheta2">&theta;<sub>2</sub> relativo a L<sub>1</sub> (°)</label>
+                <input id="inputTheta2" class="num-mini" type="number" min="-180" max="180" step="0.5" value="45" />
+              </div>
+              <input id="sliderTheta2" type="range" min="-180" max="180" step="1" value="45" />
+            </div>
+          </div>
+
+          <!-- INGRESSI CINEMATICA INVERSA -->
+          <div id="panelInversa" class="section-block hidden">
+            <div class="section-label">Ingressi — Coordinate punto terminale</div>
+            <div class="two-col-inputs">
+              <label class="field">
+                <span>X<sub>T</sub> (cm)</span>
+                <input id="inputXT" type="number" step="0.1" value="18.99" />
+              </label>
+              <label class="field">
+                <span>Y<sub>T</sub> (cm)</span>
+                <input id="inputYT" type="number" step="0.1" value="26.24" />
+              </label>
+            </div>
+            <div class="elbow-row">
+              <button id="btnElbowBasso" class="choice-btn active" type="button">
+                Gomito basso (&theta;<sub>2</sub> &ge; 0)
+              </button>
+              <button id="btnElbowAlto" class="choice-btn" type="button">
+                Gomito alto (&theta;<sub>2</sub> &le; 0)
+              </button>
+            </div>
+          </div>
+
+          <!-- 3° ASSE: PENNARELLO -->
+          <div class="section-block">
+            <div class="section-label">3° Asse — Altezza Pennarello (Asse Z)</div>
+            <div class="elbow-row">
+              <button id="btnPenDown" class="choice-btn pen-down-btn active" type="button">
+                Penna GIÙ (Disegna)
+              </button>
+              <button id="btnPenUp" class="choice-btn pen-up-btn" type="button">
+                Penna SU (Alzata)
+              </button>
+            </div>
+          </div>
+
+          <!-- OPZIONI MOVIMENTO -->
+          <div class="section-block">
+            <div class="section-label">Controllo Movimento</div>
+            <div class="check-stack">
+              <label class="checkbox-row">
+                <input id="chkSyncMove" type="checkbox" checked />
+                <div>
+                  <strong>Muovi gli assi insieme (sincronizzato)</strong>
+                  <small>Se deselezionato, i motori si muovono uno alla volta (prima &theta;<sub>1</sub>, poi &theta;<sub>2</sub>).</small>
+                </div>
+              </label>
+
+              <label class="checkbox-row">
+                <input id="chkAutoElbow" type="checkbox" checked />
+                <div>
+                  <strong>Gomito automatico (sceglie alto o basso)</strong>
+                  <small>Sceglie automaticamente la soluzione entro i limiti dei motori e con il minor spostamento dalla posizione attuale.</small>
+                </div>
+              </label>
+
+              <label class="checkbox-row">
+                <input id="chkLinearInterp" type="checkbox" checked />
+                <div class="linear-opt-body">
+                  <div class="linear-opt-top">
+                    <strong>Segmenti rettilinei (linee dritte)</strong>
+                    <span class="step-inline">
+                      passo
+                      <input id="inputLinearStep" type="number" min="0.2" max="5" step="0.1" value="0.6" />
+                      cm
+                    </span>
+                  </div>
+                  <small>Suddivide i tratti a penna GIÙ in micro-punti cartesiani per evitare linee curve sul foglio.</small>
+                </div>
+              </label>
+            </div>
+
+            <div class="slider-field compact">
+              <div class="slider-top">
+                <label for="sliderStepMs">Durata movimento per passo</label>
+                <span id="lblStepMs" class="mono-val">650 ms</span>
+              </div>
+              <input id="sliderStepMs" type="range" min="150" max="2000" step="50" value="650" />
+            </div>
+          </div>
+
+          <button id="btnCalcola" class="btn btn-primary btn-full" type="button">Calcola</button>
+        </section>
+
+        <!-- RISULTATI IN USCITA -->
+        <section class="card">
+          <div class="card-header">
+            <h2>Risultati in Uscita</h2>
+            <span id="calcSourceTag" class="tiny-tag">API /api/calcola</span>
+          </div>
+
+          <div id="resultStatus" class="result-pill pill-ok">Cinematica diretta calcolata</div>
+
+          <div class="metrics-box">
+            <div class="metric-row">
+              <span>Coordinata X<sub>T</sub></span>
+              <strong id="outXT" class="mono-val">18.99 cm</strong>
+            </div>
+            <div class="metric-row">
+              <span>Coordinata Y<sub>T</sub></span>
+              <strong id="outYT" class="mono-val">26.24 cm</strong>
+            </div>
+            <div class="metric-row">
+              <span>Raggio polare r</span>
+              <strong id="outR" class="mono-val">32.39 cm</strong>
+            </div>
+            <div class="metric-row">
+              <span>Angolo polare &phi;</span>
+              <strong id="outPhi" class="mono-val">54.1° (0.944 rad)</strong>
+            </div>
+            <div class="metric-row">
+              <span>Giunti (&theta;<sub>1</sub>, &theta;<sub>2</sub>)</span>
+              <strong id="outAngles" class="mono-val">35.0° , 45.0°</strong>
+            </div>
+            <div class="metric-row">
+              <span>Stato Pennarello (Asse Z)</span>
+              <strong id="outPen" class="mono-val">GIÙ (Disegna)</strong>
+            </div>
+            <div class="metric-row highlight-row">
+              <span>Comandi calibrati &rarr; Arduino</span>
+              <strong id="outCalibrated" class="mono-val">A1: 125.0° · A2: 135.0° · Z: 15°</strong>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- COLONNA DESTRA -->
+      <div class="col-right">
+        <!-- RAPPRESENTAZIONE GRAFICA -->
+        <section class="card">
+          <div class="card-header wrap-header">
+            <h2>Rappresentazione Grafica e Spazio di Lavoro</h2>
+            <div class="svg-mode-switch" title="Scegli come interagire con il piano SVG">
+              <button id="btnPlayTop" class="btn btn-success btn-sm" type="button">Play</button>
+              <button id="btnClickMove" class="chip-btn active" type="button">Sposta</button>
+              <button id="btnClickAdd" class="chip-btn" type="button">+ Punto</button>
+              <button id="btnClickFreehand" class="chip-btn" type="button">Mano libera</button>
+              <label class="chip-toggle" title="Mostra l'area realmente raggiungibile rispettando i limiti Min/Max dei motori">
+                <input id="chkShowMotorZone" type="checkbox" checked />
+                <span>Limiti motori</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="legend">
+            <span class="leg-item"><i class="swatch sw-zone"></i> Zona teorica</span>
+            <span class="leg-item"><i class="swatch sw-motor-zone"></i> Zona reale motori</span>
+            <span class="leg-item"><i class="swatch sw-l1"></i> Braccio L<sub>1</sub></span>
+            <span class="leg-item"><i class="swatch sw-l2"></i> Braccio L<sub>2</sub></span>
+            <span class="leg-item"><i class="swatch sw-draw"></i> Tratto GIÙ</span>
+            <span class="leg-item"><i class="swatch sw-travel"></i> Spostamento SU</span>
+          </div>
+
+          <div class="svg-wrapper">
+            <div id="hoverCoords" class="hover-pill">Passa o clicca sul piano</div>
+            <svg id="armSvg" viewBox="-46 -46 92 92" role="img" aria-label="Grafico braccio robotico 2 DOF"></svg>
+          </div>
+
+          <p class="convention-note">
+            Convenzione: <strong>&theta;<sub>1</sub></strong> rispetto a +x (antiorario); <strong>&theta;<sub>2</sub></strong> rispetto al prolungamento di L<sub>1</sub>.
+            L'area in azzurro più intenso mostra lo spazio realmente raggiungibile entro i limiti Min/Max dei motori configurati in basso.
+          </p>
+        </section>
+
+        <!-- TRAIETTORIA -->
+        <section class="card">
+          <div class="card-header wrap-header">
+            <h2>Traiettoria &amp; Disegno</h2>
+            <div class="traj-actions">
+              <button id="btnPlay" class="btn btn-success btn-sm" type="button">Play</button>
+              <button id="btnAddPoint" class="btn btn-primary btn-sm" type="button">+ Punto</button>
+              <button id="btnSaveExcel" class="btn btn-secondary btn-sm" type="button">Salva Excel</button>
+              <button id="btnOpenExcel" class="btn btn-secondary btn-sm" type="button">Apri Excel</button>
+              <input id="fileExcelInput" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+              <button id="btnClearTraj" class="btn btn-danger-ghost btn-sm" type="button">Svuota</button>
+            </div>
+          </div>
+
+          <div class="preset-bar">
+            <span class="preset-label">Forme rapide:</span>
+            <button class="chip-btn preset-btn" data-shape="square" type="button">Quadrato</button>
+            <button class="chip-btn preset-btn" data-shape="triangle" type="button">Triangolo</button>
+            <button class="chip-btn preset-btn" data-shape="circle" type="button">Cerchio</button>
+            <button class="chip-btn preset-btn" data-shape="letter" type="button">Lettera "A"</button>
+          </div>
+
+          <div class="text-bar">
+            <input id="inputDrawText" type="text" maxlength="14" placeholder="Scrivi testo (es. CIAO)" aria-label="Testo da disegnare" />
+            <label class="text-opt-inline" title="Altezza delle lettere in centimetri">
+              <span>Alt.</span>
+              <input id="inputTextHeight" type="number" min="1.5" max="15" step="0.5" value="4.5" />
+              <span>cm</span>
+            </label>
+            <label class="chip-toggle text-start-toggle" title="Inizia la scritta esattamente dal punto P (X_T, Y_T) attuale (clicca prima sul grafico!)">
+              <input id="chkStartFromP" type="checkbox" checked />
+              <span>Inizia da P</span>
+            </label>
+            <button id="btnGenerateText" class="btn btn-sm btn-primary" type="button">Scrivi</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="traj-table">
+              <thead>
+                <tr>
+                  <th title="Trascina per riordinare">#</th>
+                  <th>X<sub>T</sub> (cm)</th>
+                  <th>Y<sub>T</sub> (cm)</th>
+                  <th>&theta;<sub>1</sub> (°)</th>
+                  <th>&theta;<sub>2</sub> (°)</th>
+                  <th>Penna</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="trajBody"></tbody>
+            </table>
+          </div>
+          <p class="table-hint" id="trajStats">
+            Modifica un valore direttamente in tabella per ricalcolare. Clicca su <strong>GIÙ / SU</strong> per l'altezza del pennarello. Trascina una riga per riordinarla.
+          </p>
+        </section>
+      </div>
+    </div>
+
+    <!-- GRAFICO DIDATTICO PROFILI ANGOLARI -->
+    <section class="card chart-card">
+      <div class="card-header wrap-header">
+        <div>
+          <h2>Profilo Angoli nel Tempo (&theta;<sub>1</sub>, &theta;<sub>2</sub> e Pennarello)</h2>
+          <p class="card-sub">
+            Mostra l'andamento reale dei giunti durante l'esecuzione della traiettoria (confronta sincronizzato vs sequenziale e linee dritte vs curve).
+          </p>
+        </div>
+        <div class="chart-legend">
+          <span class="leg-item"><i class="swatch sw-t1"></i> &theta;<sub>1</sub> (°)</span>
+          <span class="leg-item"><i class="swatch sw-t2"></i> &theta;<sub>2</sub> (°)</span>
+          <span class="leg-item"><i class="swatch sw-penband"></i> Penna GIÙ</span>
+          <span id="chartMetaTag" class="tiny-tag">0 punti</span>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <svg id="angleChartSvg" viewBox="0 0 960 200" preserveAspectRatio="none" role="img" aria-label="Grafico profili angolari nel tempo"></svg>
+      </div>
+    </section>
+
+    <!-- SEZIONE ARDUINO UNO, CALIBRAZIONE E GENERATORE CODICE -->
+    <section class="card arduino-card">
+      <div class="card-header wrap-header">
+        <div>
+          <h2>Arduino Uno — Calibrazione Motori, Controllo USB, EEPROM e Codice (.ino)</h2>
+          <p class="card-sub">
+            Imposta motori, pin e correzioni: vengono applicati live via USB, salvabili nella memoria EEPROM di Arduino e inclusi nel file <code>.ino</code>.
+          </p>
+        </div>
+        <div class="arduino-header-btns">
+          <button id="btnOpenWizard" class="btn btn-sm btn-outline-primary" type="button">Calibrazione guidata (Wizard)</button>
+          <button id="btnResetCal" class="btn btn-sm btn-ghost" type="button">Ripristina default</button>
+        </div>
+      </div>
+
+      <div class="arduino-grid">
+        <!-- CONFIGURAZIONE E CALIBRAZIONE -->
+        <div class="arduino-col">
+          <div class="section-label">1. Tipo di Motori e Pin Arduino Uno</div>
+
+          <div class="motor-type-row">
+            <label class="field">
+              <span>Tipo attuatori (tutti e 3 gli assi)</span>
+              <select id="selectMotorType">
+                <option value="servo">Servomotori (3 pin PWM — es. SG90 / MG996R)</option>
+                <option value="stepper">Motori Stepper (STEP + DIR — es. A4988 / CNC Shield)</option>
+              </select>
+            </label>
+          </div>
+
+          <!-- PIN SERVO -->
+          <div id="pinsServoBox" class="three-col-inputs">
+            <label class="field">
+              <span>Pin Asse 1 (&theta;<sub>1</sub>)</span>
+              <input id="pinServo1" type="number" min="2" max="13" value="9" />
+            </label>
+            <label class="field">
+              <span>Pin Asse 2 (&theta;<sub>2</sub>)</span>
+              <input id="pinServo2" type="number" min="2" max="13" value="10" />
+            </label>
+            <label class="field">
+              <span>Pin Pennarello (Z)</span>
+              <input id="pinServoPen" type="number" min="2" max="13" value="11" />
+            </label>
+          </div>
+
+          <!-- PIN STEPPER -->
+          <div id="pinsStepperBox" class="hidden">
+            <div class="four-col-inputs">
+              <label class="field">
+                <span>A1 STEP / DIR</span>
+                <div class="pair-input">
+                  <input id="pinStep1" type="number" min="2" max="13" value="2" title="STEP 1" />
+                  <input id="pinDir1" type="number" min="2" max="13" value="5" title="DIR 1" />
+                </div>
+              </label>
+              <label class="field">
+                <span>A2 STEP / DIR</span>
+                <div class="pair-input">
+                  <input id="pinStep2" type="number" min="2" max="13" value="3" title="STEP 2" />
+                  <input id="pinDir2" type="number" min="2" max="13" value="6" title="DIR 2" />
+                </div>
+              </label>
+              <label class="field">
+                <span>Penna STEP / DIR</span>
+                <div class="pair-input">
+                  <input id="pinStepPen" type="number" min="2" max="13" value="4" title="STEP Z" />
+                  <input id="pinDirPen" type="number" min="2" max="13" value="7" title="DIR Z" />
+                </div>
+              </label>
+              <label class="field">
+                <span>Passi / 360°</span>
+                <input id="stepperStepsPerRev" type="number" min="10" max="64000" step="10" value="200" />
+              </label>
+            </div>
+            <p class="micro-note">Pin Enable driver (attivo LOW): D8. Modifica "Passi / 360°" includendo eventuale microstepping o riduzione meccanica.</p>
+          </div>
+
+          <div class="section-label" style="margin-top: 16px;">2. Correzione e Calibrazione Assi</div>
+          <div class="cal-table-wrap">
+            <table class="cal-table">
+              <thead>
+                <tr>
+                  <th>Asse</th>
+                  <th>Zero (°)</th>
+                  <th>Offset (°)</th>
+                  <th>Scala</th>
+                  <th>Inverti</th>
+                  <th>Min / Max (°)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Asse 1 (&theta;<sub>1</sub>)</strong></td>
+                  <td><input id="calZero1" type="number" step="1" value="90" /></td>
+                  <td><input id="calOffset1" type="number" step="0.5" value="0" /></td>
+                  <td><input id="calScale1" type="number" step="0.01" min="0.5" max="1.5" value="1.00" /></td>
+                  <td class="center"><input id="calInv1" type="checkbox" /></td>
+                  <td>
+                    <div class="pair-input">
+                      <input id="calMin1" type="number" value="0" />
+                      <input id="calMax1" type="number" value="180" />
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Asse 2 (&theta;<sub>2</sub>)</strong></td>
+                  <td><input id="calZero2" type="number" step="1" value="90" /></td>
+                  <td><input id="calOffset2" type="number" step="0.5" value="0" /></td>
+                  <td><input id="calScale2" type="number" step="0.01" min="0.5" max="1.5" value="1.00" /></td>
+                  <td class="center"><input id="calInv2" type="checkbox" /></td>
+                  <td>
+                    <div class="pair-input">
+                      <input id="calMin2" type="number" value="0" />
+                      <input id="calMax2" type="number" value="180" />
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="three-col-inputs" style="margin-top: 10px;">
+            <label class="field">
+              <span id="lblPenUpVal">Penna SU (°)</span>
+              <input id="calPenUp" type="number" step="1" value="55" />
+            </label>
+            <label class="field">
+              <span id="lblPenDownVal">Penna GIÙ (°)</span>
+              <input id="calPenDown" type="number" step="1" value="15" />
+            </label>
+            <label class="field">
+              <span>Ritardo penna (ms)</span>
+              <input id="calPenDelay" type="number" min="0" max="2000" step="25" value="250" />
+            </label>
+          </div>
+          <p class="micro-note" id="motorLimitsSummary">
+            Escursione utile attuale: &theta;<sub>1</sub> &isin; [-90°, +90°], &theta;<sub>2</sub> &isin; [-90°, +90°].
+          </p>
+        </div>
+
+        <!-- WEB SERIAL + DOWNLOAD .INO -->
+        <div class="arduino-col">
+          <div class="section-label">3. Controllo Diretto via USB (Web Serial — Chrome / Edge)</div>
+          <div class="usb-controls">
+            <button id="btnConnectUsb" class="btn btn-primary btn-sm" type="button">Connetti Arduino (USB)</button>
+            <button id="btnSendCal" class="btn btn-secondary btn-sm" type="button" disabled>Invia calibrazione</button>
+            <button id="btnSaveEeprom" class="btn btn-outline-primary btn-sm" type="button" disabled title="Salva gli offset nella memoria EEPROM permanente di Arduino Uno">Salva in EEPROM</button>
+            <button id="btnTestPen" class="btn btn-secondary btn-sm" type="button" disabled>Test Penna</button>
+          </div>
+
+          <label class="checkbox-row compact-check">
+            <input id="chkLiveSync" type="checkbox" checked />
+            <span>Invia posizione ad Arduino in tempo reale (slider e click)</span>
+          </label>
+
+          <div class="serial-console" id="serialLog" aria-live="polite">
+            <div class="log-line log-info">Pronto (v3.0). Carica il Firmware USB una sola volta su Arduino Uno, poi connettiti via USB.</div>
+          </div>
+
+          <div class="section-label" style="margin-top: 16px;">4. Scarica Codice Arduino (.ino) con Calibrazioni + EEPROM</div>
+          <div class="download-grid">
+            <button id="btnDownloadFirmware" class="btn btn-success btn-sm" type="button">
+              Scarica Firmware USB (.ino)
+            </button>
+            <button id="btnDownloadStandalone" class="btn btn-outline-primary btn-sm" type="button">
+              Scarica Stand-alone (.ino PROGMEM)
+            </button>
+          </div>
+          <div class="preview-bar">
+            <button id="btnPreviewFirmware" class="btn btn-sm btn-ghost" type="button">Anteprima Firmware USB</button>
+            <button id="btnPreviewStandalone" class="btn btn-sm btn-ghost" type="button">Anteprima Stand-alone</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODALE ANTEPRIMA CODICE ARDUINO -->
+  <div id="codeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="codeModalTitle">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="codeModalTitle">Anteprima Codice Arduino (.ino)</h3>
+        <div class="modal-actions">
+          <button id="btnCopyCode" class="btn btn-sm btn-primary" type="button">Copia codice</button>
+          <button id="btnCloseModal" class="btn btn-sm btn-ghost" type="button">Chiudi</button>
+        </div>
+      </div>
+      <pre id="codePreview" class="code-pre"></pre>
+    </div>
+  </div>
+
+  <!-- MODALE WIZARD CALIBRAZIONE GUIDATA -->
+  <div id="wizardModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="wizardTitle">
+    <div class="modal-backdrop" id="wizardBackdrop"></div>
+    <div class="modal-box wizard-box">
+      <div class="modal-header">
+        <h3 id="wizardTitle">Calibrazione Guidata Motori (Goniometro)</h3>
+        <button id="btnCloseWizard" class="btn btn-sm btn-ghost" type="button">Chiudi</button>
+      </div>
+      <div class="wizard-body">
+        <p class="wizard-intro">
+          Questa procedura calcola automaticamente <strong>Offset</strong> e <strong>Fattore di Scala</strong> corretti misurando due posizioni sul braccio fisico.
+        </p>
+
+        <div class="wizard-step">
+          <div class="step-num">1</div>
+          <div class="step-content">
+            <strong>Scegli l'asse da calibrare e l'angolo di riferimento</strong>
+            <div class="two-col-inputs" style="margin-top: 8px;">
+              <label class="field">
+                <span>Asse</span>
+                <select id="wizAxis">
+                  <option value="a1">Asse 1 (&theta;₁)</option>
+                  <option value="a2">Asse 2 (&theta;₂)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Secondo angolo di test (°)</span>
+                <input id="wizTargetB" type="number" min="20" max="120" step="5" value="60" />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="wizard-step">
+          <div class="step-num">2</div>
+          <div class="step-content">
+            <strong>Posizione A: comanda 0° e misura l'angolo reale</strong>
+            <div class="wiz-action-row">
+              <button id="btnWizSendA" class="btn btn-sm btn-outline-primary" type="button">Vai a 0°</button>
+              <label class="wiz-inline-field">
+                <span>Angolo reale misurato (°):</span>
+                <input id="wizMeasA" type="number" step="0.5" value="4" />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="wizard-step">
+          <div class="step-num">3</div>
+          <div class="step-content">
+            <strong>Posizione B: comanda l'angolo di test e misura l'angolo reale</strong>
+            <div class="wiz-action-row">
+              <button id="btnWizSendB" class="btn btn-sm btn-outline-primary" type="button">Vai a <span id="wizTargetBLbl">60</span>°</button>
+              <label class="wiz-inline-field">
+                <span>Angolo reale misurato (°):</span>
+                <input id="wizMeasB" type="number" step="0.5" value="58" />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="wizard-result" id="wizPreviewBox">
+          Nuova calibrazione calcolata: <strong>Offset = -4.44°</strong> · <strong>Scala = 1.111</strong>
+        </div>
+
+        <div class="wizard-footer">
+          <button id="btnWizApply" class="btn btn-success" type="button">Applica calibrazione (e invia se USB attivo)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

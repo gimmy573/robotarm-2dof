@@ -1,0 +1,10 @@
+{
+  "name": "robotarm-2dof-plotter",
+  "version": "3.0.0",
+  "description": "Simulatore Cinematica Braccio Robotico Planare 2 DOF + Asse Z Pennarello con controllo Arduino Uno (Web Serial) e deploy Vercel",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  }
+}
